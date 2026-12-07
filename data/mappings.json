@@ -236,12 +236,6 @@
 				"26.3": "1.2.0"
 			}
 		},
-		"voxygen": {
-			"hasIcon": true,
-			"displayName": "Voxygen",
-			"description": "Generates missing vanilla chunks into Voxy using per-server seeds and client-side commands.",
-			"versions": {}
-		},
 		"wenhan-client": {
 			"hasIcon": true,
 			"displayName": "Wenhan Client",
@@ -852,6 +846,50 @@
 		"5834bc800a1c929d96512de15f45134c5fdc2a22": {
 			"id": "player-highlighter",
 			"version": "1.2.1"
+		},
+		"fe35365ba4a7991ccc12a9dd711756eecbc55cb6": {
+			"id": "seedgen",
+			"version": "1.2.0"
+		},
+		"63e17f0acf76acf1fd1206ba8df511bd7ece3591": {
+			"id": "seedgen",
+			"version": "1.2.1"
+		},
+		"08da205b2b864b90efac5f9c4621302b118d9f42": {
+			"id": "seedgen",
+			"version": "1.2.2"
+		},
+		"d1542244cace5373fcf5f052f3bc42c4e9b37616": {
+			"id": "seedgen",
+			"version": "1.2.3"
+		},
+		"29fce84b412d48c817fdcf812732f35680ce2ab6": {
+			"id": "seedgen",
+			"version": "1.2.4"
+		},
+		"d68c351aacb9b5b39f1827d1c7167201a608f3e2": {
+			"id": "seedgen",
+			"version": "1.2.5"
+		},
+		"399dcff5823ac336cc7a7956f9afaa25c25603a8": {
+			"id": "seedgen",
+			"version": "1.2.6"
+		},
+		"8f87623b7549714aa67aef11b3c5f994ebc0bef8": {
+			"id": "seedgen",
+			"version": "1.2.7"
+		},
+		"6c0a49299b2f5025c3313d7278d134190b3d0803": {
+			"id": "seedgen",
+			"version": "1.2.8"
+		},
+		"2dea7772604b2dac6001fc52e50281d4809a1505": {
+			"id": "seedgen",
+			"version": "1.2.9"
+		},
+		"e5db7e52446105c76fcdfc3d1da403c5200708fe": {
+			"id": "seedgen",
+			"version": "1.2.10"
 		},
 		"007e3e06725e3cde293bd415dfabdf021b0af11c": {
 			"id": "seedgen",
