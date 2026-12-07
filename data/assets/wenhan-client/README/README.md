@@ -52,6 +52,7 @@ Player867 ↑ 11m ❤ 20.0 (123, 64, -456)
 | No Jump Delay | Removes the jump cooldown so holding jump can trigger consecutive jumps immediately. |
 | No Levitation | Cancels levitation for the local player. |
 | No Slow Falling | Cancels slow falling for the local player. |
+| No Gravity | Removes gravity from the local player either only in fluids or in all situations, while preserving movement from other forces. |
 | No Collision | Prevents other entities from pushing the local player. |
 | Fluid Platform | Allows the local player to stand on water and lava surfaces. Sneak to pass through. |
 | Solid Cobweb | Gives cobwebs a full-block collision box only for the local player without affecting Attack Through Blocks. |
