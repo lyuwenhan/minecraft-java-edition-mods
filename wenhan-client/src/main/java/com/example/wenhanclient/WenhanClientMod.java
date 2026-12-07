@@ -35,6 +35,7 @@ import com.example.wenhanclient.nocameracollision.NoCameraCollisionSubMod;
 import com.example.wenhanclient.nocollision.NoCollisionSubMod;
 import com.example.wenhanclient.noflightreset.NoFlightResetSubMod;
 import com.example.wenhanclient.nofog.NoFogSubMod;
+import com.example.wenhanclient.nogravity.NoGravitySubMod;
 import com.example.wenhanclient.nojumpdelay.NoJumpDelaySubMod;
 import com.example.wenhanclient.nolevitation.NoLevitationSubMod;
 import com.example.wenhanclient.noslimebounce.NoSlimeBounceSubMod;
@@ -98,6 +99,7 @@ public class WenhanClientMod implements ClientModInitializer {
 		NoFogSubMod.init();
 		NoJumpDelaySubMod.init();
 		NoLevitationSubMod.init();
+		NoGravitySubMod.init();
 		NoSlowFallingSubMod.init();
 		NoTextureRotationSubMod.init();
 		PlayerHighlighterSubMod.init();

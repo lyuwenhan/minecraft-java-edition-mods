@@ -60,6 +60,9 @@ import com.example.wenhanclient.noflightreset.NoFlightResetConfig;
 import com.example.wenhanclient.noflightreset.NoFlightResetSubMod;
 import com.example.wenhanclient.nofog.NoFogConfig;
 import com.example.wenhanclient.nofog.NoFogSubMod;
+import com.example.wenhanclient.nogravity.NoGravityConfig;
+import com.example.wenhanclient.nogravity.NoGravityMode;
+import com.example.wenhanclient.nogravity.NoGravitySubMod;
 import com.example.wenhanclient.nojumpdelay.NoJumpDelayConfig;
 import com.example.wenhanclient.nojumpdelay.NoJumpDelaySubMod;
 import com.example.wenhanclient.nolevitation.NoLevitationConfig;
@@ -424,6 +427,13 @@ public final class WenhanClientConfigScreen {
 								NoSlowFallingConfig.DEFAULT_ENABLED,
 								() -> drafts.noSlowFalling.enabled,
 								value -> drafts.noSlowFalling.enabled = value))
+				.option(
+						enumOption(
+								"option.wenhan-client.no-gravity.mode",
+								NoGravityConfig.DEFAULT_MODE,
+								NoGravityMode.class,
+								() -> drafts.noGravity.mode,
+								value -> drafts.noGravity.mode = value))
 				.option(
 						booleanOption(
 								"option.wenhan-client.no-collision.enabled",
@@ -1145,6 +1155,7 @@ public final class WenhanClientConfigScreen {
 		private final NoFogConfig noFog;
 		private final NoJumpDelayConfig noJumpDelay;
 		private final NoLevitationConfig noLevitation;
+		private final NoGravityConfig noGravity;
 		private final NoSlowFallingConfig noSlowFalling;
 		private final WallClimbConfig wallClimb;
 		private final ItemHighlightConfig itemHighlight;
@@ -1194,6 +1205,7 @@ public final class WenhanClientConfigScreen {
 			this.noFog = NoFogSubMod.config();
 			this.noJumpDelay = NoJumpDelaySubMod.config();
 			this.noLevitation = NoLevitationSubMod.config();
+			this.noGravity = NoGravitySubMod.config();
 			this.noSlowFalling = NoSlowFallingSubMod.config();
 			this.wallClimb = WallClimbSubMod.config();
 			this.itemHighlight = ItemHighlightSubMod.config();
@@ -1246,6 +1258,7 @@ public final class WenhanClientConfigScreen {
 			NoFogSubMod.setConfig(this.noFog);
 			NoJumpDelaySubMod.setConfig(this.noJumpDelay);
 			NoLevitationSubMod.setConfig(this.noLevitation);
+			NoGravitySubMod.setConfig(this.noGravity);
 			NoSlowFallingSubMod.setConfig(this.noSlowFalling);
 			WallClimbSubMod.setConfig(this.wallClimb);
 			ItemHighlightSubMod.setConfig(this.itemHighlight);

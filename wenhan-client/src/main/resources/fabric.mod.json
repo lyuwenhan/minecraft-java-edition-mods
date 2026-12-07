@@ -49,6 +49,7 @@
 		"no-fog.mixins.json",
 		"no-jump-delay.mixins.json",
 		"no-levitation.mixins.json",
+		"no-gravity.mixins.json",
 		"no-slow-falling.mixins.json",
 		"no-slime-bounce.mixins.json",
 		"no-texture-rotation.mixins.json",

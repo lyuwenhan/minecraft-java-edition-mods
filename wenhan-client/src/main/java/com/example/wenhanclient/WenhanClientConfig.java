@@ -29,6 +29,7 @@ import com.example.wenhanclient.nocameracollision.NoCameraCollisionConfig;
 import com.example.wenhanclient.nocollision.NoCollisionConfig;
 import com.example.wenhanclient.noflightreset.NoFlightResetConfig;
 import com.example.wenhanclient.nofog.NoFogConfig;
+import com.example.wenhanclient.nogravity.NoGravityConfig;
 import com.example.wenhanclient.nojumpdelay.NoJumpDelayConfig;
 import com.example.wenhanclient.nolevitation.NoLevitationConfig;
 import com.example.wenhanclient.noslimebounce.NoSlimeBounceConfig;
@@ -97,6 +98,7 @@ public class WenhanClientConfig {
 	public NoFogConfig noFog = new NoFogConfig();
 	public NoJumpDelayConfig noJumpDelay = new NoJumpDelayConfig();
 	public NoLevitationConfig noLevitation = new NoLevitationConfig();
+	public NoGravityConfig noGravity = new NoGravityConfig();
 	public NoSlowFallingConfig noSlowFalling = new NoSlowFallingConfig();
 	public NoTextureRotationConfig noTextureRotation = new NoTextureRotationConfig();
 	public PlayerHighlighterConfig playerHighlighter = new PlayerHighlighterConfig();
@@ -272,6 +274,12 @@ public class WenhanClientConfig {
 		}
 		if (noLevitation == null) {
 			noLevitation = new NoLevitationConfig();
+		}
+		if (noGravity == null) {
+			noGravity = new NoGravityConfig();
+		}
+		if (noGravity.mode == null) {
+			noGravity.mode = NoGravityConfig.DEFAULT_MODE;
 		}
 		if (noSlowFalling == null) {
 			noSlowFalling = new NoSlowFallingConfig();

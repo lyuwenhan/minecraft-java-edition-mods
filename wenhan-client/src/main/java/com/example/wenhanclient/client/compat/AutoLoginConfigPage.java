@@ -88,11 +88,9 @@ final class AutoLoginConfigPage {
 	}
 
 	void save() {
-		// Entries are saved by their dedicated editor screens.
 	}
 
 	private void openEditor(YACLScreen screen, String address) {
-		// Preserve changes made in other categories before changing screens.
 		screen.finishOrSave();
 		Screen refreshedParent = new RefreshingParentScreen(rootParent);
 		GuiUtils.setScreen(new Editor(address).createScreen(refreshedParent));
