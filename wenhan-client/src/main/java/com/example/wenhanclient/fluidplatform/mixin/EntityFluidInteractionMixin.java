@@ -1,22 +1,21 @@
 package com.example.wenhanclient.fluidplatform.mixin;
 
 import com.example.wenhanclient.fluidplatform.FluidPlatformSubMod;
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
+import com.llamalad7.mixinextras.sugar.Local;
 
 import net.minecraft.client.player.LocalPlayer;
-import net.minecraft.core.BlockPos;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityFluidInteraction;
-import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.material.FluidState;
 
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Redirect;
 
 @Mixin(EntityFluidInteraction.class)
 public abstract class EntityFluidInteractionMixin {
-	@Redirect(
+	@ModifyExpressionValue(
 			method = "update",
 			at =
 					@At(
@@ -24,18 +23,17 @@ public abstract class EntityFluidInteractionMixin {
 							target =
 									"Lnet/minecraft/world/level/material/FluidState;getHeight(Lnet/minecraft/world/level/BlockGetter;Lnet/minecraft/core/BlockPos;)F"))
 	private float fluidplatform$getFullFluidHeight(
-			FluidState fluidState,
-			BlockGetter blockGetter,
-			BlockPos pos,
+			float originalHeight,
 			Entity entity,
-			boolean ignoreCurrent) {
+			boolean ignoreCurrent,
+			@Local FluidState fluidState) {
 		if (fluidplatform$shouldUseFullFluidHeight(fluidState, entity)) {
 			return 1.0F;
 		}
-		return fluidState.getHeight(blockGetter, pos);
+		return originalHeight;
 	}
 
-	@Redirect(
+	@ModifyExpressionValue(
 			method = "update",
 			at =
 					@At(
@@ -43,15 +41,14 @@ public abstract class EntityFluidInteractionMixin {
 							target =
 									"Lnet/minecraft/world/level/material/FluidState;getHeightForCamera(Lnet/minecraft/world/level/BlockGetter;Lnet/minecraft/core/BlockPos;)F"))
 	private float fluidplatform$getFullFluidHeightForCamera(
-			FluidState fluidState,
-			BlockGetter blockGetter,
-			BlockPos pos,
+			float originalHeight,
 			Entity entity,
-			boolean ignoreCurrent) {
+			boolean ignoreCurrent,
+			@Local FluidState fluidState) {
 		if (fluidplatform$shouldUseFullFluidHeight(fluidState, entity)) {
 			return 1.0F;
 		}
-		return fluidState.getHeightForCamera(blockGetter, pos);
+		return originalHeight;
 	}
 
 	private static boolean fluidplatform$shouldUseFullFluidHeight(
