@@ -313,8 +313,17 @@ public final class SeedgenMod implements ClientModInitializer {
 			if (value != null) current.save.enable = select(value, current.enabled());
 			result = current.enabled();
 		} else if (current.save instanceof SeedgenConfig.Server server) {
-			if (value != null) server.seedIsolation = select(value, server.seedIsolation);
-			result = server.seedIsolation;
+			result = value == null ? server.seedIsolation : select(value, server.seedIsolation);
+			if (result && !server.seedIsolation) {
+				WorldSetting settings = server.worldSetting;
+				configuredSeed(settings)
+						.ifPresent(
+								seed ->
+										server.hash.putIfAbsent(
+												Long.toString(BiomeManager.obfuscateSeed(seed)),
+												settings));
+			}
+			server.seedIsolation = result;
 		} else {
 			return error(source, "command.seedgen.server_only");
 		}
