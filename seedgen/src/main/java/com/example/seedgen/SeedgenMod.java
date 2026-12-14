@@ -5,20 +5,35 @@ import com.example.seedgen.journeymap.JourneyMapCompat;
 import com.example.seedgen.voxy.GeneratedChunkReceiver;
 import com.example.seedgen.voxy.VoxyCompat;
 import com.example.seedgen.xaero.XaeroWorldMapCompat;
+import com.google.gson.JsonParseException;
 import com.mojang.brigadier.Command;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
-import com.mojang.brigadier.arguments.LongArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import com.mojang.serialization.JsonOps;
 
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.multiplayer.ServerData;
+import net.minecraft.commands.SharedSuggestionProvider;
+import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.biome.BiomeManager;
+import net.minecraft.world.level.levelgen.FlatLevelSource;
+import net.minecraft.world.level.levelgen.WorldOptions;
+import net.minecraft.world.level.levelgen.flat.FlatLevelGeneratorSettings;
+import net.minecraft.world.level.levelgen.presets.WorldPresets;
 import net.minecraft.world.level.storage.LevelResource;
+
+import java.util.OptionalLong;
+import java.util.function.BiFunction;
 
 public final class SeedgenMod implements ClientModInitializer {
 	private static SeedgenConfig config;
@@ -31,33 +46,124 @@ public final class SeedgenMod implements ClientModInitializer {
 				(dispatcher, registryAccess) -> dispatcher.register(buildCommand()));
 		ClientTickEvents.END_CLIENT_TICK.register(
 				client -> {
-					String worldKey = getCurrentWorldKey();
+					Current current = current(client);
 					GeneratedChunkReceiver receiver =
 							client.level == null ? null : VoxyCompat.find(client.level);
 					receiver = XaeroWorldMapCompat.addReceiver(receiver, client.level);
 					receiver = JourneyMapCompat.addReceiver(receiver, client.level);
 					SeedgenGenerationService.tick(
-							client, config, worldKey, getEffectiveSeed(client, worldKey), receiver);
+							client,
+							config,
+							current.enabled(),
+							current.settings(),
+							current.seed(),
+							current.hash(),
+							receiver);
 					SeedgenProgressBossBar.tick(client, config.showProgress);
 				});
 	}
 
+	public interface SpawnHash {
+		Long seedgen$hash();
+	}
+
+	public static void notifySeedMismatch(ClientPacketListener connection, long hash) {
+		Minecraft client = Minecraft.getInstance();
+		if (config == null
+				|| client.getSingleplayerServer() != null
+				|| client.getConnection() != connection) {
+			return;
+		}
+		ServerData data = connection.getServerData();
+		if (data == null || data.ip == null) return;
+		SeedgenConfig.Server server = config.servers.get(data.ip);
+		if (server == null) return;
+
+		WorldSetting settings = server.resolve(hash);
+		if (settings != null && isSeedMismatch(configuredSeed(settings), hash)) {
+			client.gui
+					.chatListener()
+					.handleSystemMessage(seedMismatchMessage(settings.seed()), false);
+		}
+	}
+
+	private static Component seedMismatchMessage(String seed) {
+		String seedCommand = "/seedgen seed";
+		Component setSeed =
+				Component.literal(seedCommand + " <seed>")
+						.withStyle(
+								style ->
+										style.withUnderlined(true)
+												.withClickEvent(
+														new ClickEvent.SuggestCommand(
+																seedCommand + " ")));
+		if (config.allowMismatchedSeed) {
+			return Component.translatable("chat.seedgen.seed_mismatch", seed, setSeed)
+					.withStyle(ChatFormatting.YELLOW);
+		}
+		String allowCommand = "/seedgen allowmismatchedseed true";
+		Component allowMismatch =
+				Component.literal(allowCommand)
+						.withStyle(
+								style ->
+										style.withUnderlined(true)
+												.withClickEvent(
+														new ClickEvent.SuggestCommand(
+																allowCommand)));
+		return Component.translatable(
+						"chat.seedgen.seed_mismatch_blocked", seed, allowMismatch, setSeed)
+				.withStyle(ChatFormatting.RED);
+	}
+
+	private static boolean isSeedMismatch(OptionalLong seed, long hash) {
+		return seed.isPresent() && BiomeManager.obfuscateSeed(seed.getAsLong()) != hash;
+	}
+
+	private static OptionalLong configuredSeed(WorldSetting setting) {
+		return setting == null ? OptionalLong.empty() : WorldOptions.parseSeed(setting.seed());
+	}
+
+	private record Current(SeedgenConfig.Save save, Long hash, WorldSetting settings, Long seed) {
+		boolean enabled() {
+			return save != null && save.enable;
+		}
+	}
+
+	private static Current current(Minecraft client) {
+		if (client.level == null) return new Current(null, null, null, null);
+		var local = client.getSingleplayerServer();
+		if (local != null) {
+			var save = config.saveFor(local.getWorldPath(LevelResource.ROOT));
+			var options = local.getWorldGenSettings().options();
+			return new Current(
+					save,
+					null,
+					WorldSetting.DEFAULT.withStructures(options.generateStructures()),
+					options.seed());
+		}
+		ServerData data = client.getCurrentServer();
+		if (data == null || data.ip == null || data.ip.isBlank())
+			return new Current(null, null, null, null);
+		var server = config.servers.computeIfAbsent(data.ip, ignored -> new SeedgenConfig.Server());
+		Long hash =
+				client.getConnection() instanceof SpawnHash listener
+						? listener.seedgen$hash()
+						: null;
+		WorldSetting settings = server.resolve(hash);
+		var parsed = configuredSeed(settings);
+		Long seed = parsed.isPresent() ? parsed.getAsLong() : null;
+		return new Current(server, hash, settings, seed);
+	}
+
+	public static boolean isEnabled() {
+		return config != null && current(Minecraft.getInstance()).enabled();
+	}
+
 	private static LiteralArgumentBuilder<FabricClientCommandSource> buildCommand() {
-		LiteralArgumentBuilder<FabricClientCommandSource> root =
-				ClientCommands.literal("seedgen")
-						.executes(context -> sendStatus(context.getSource()));
-		root.then(
-				ClientCommands.literal("on")
-						.executes(context -> setEnabled(context.getSource(), true)));
-		root.then(
-				ClientCommands.literal("off")
-						.executes(context -> setEnabled(context.getSource(), false)));
+		var root = ClientCommands.literal("seedgen");
 		root.then(
 				ClientCommands.literal("status")
 						.executes(context -> sendStatus(context.getSource())));
-		root.then(
-				ClientCommands.literal("toggle")
-						.executes(context -> setEnabled(context.getSource(), !config.enable)));
 		root.then(
 				ClientCommands.literal("radius")
 						.executes(context -> sendRadius(context.getSource()))
@@ -81,117 +187,298 @@ public final class SeedgenMod implements ClientModInitializer {
 																context.getSource(),
 																IntegerArgumentType.getInteger(
 																		context, "threads")))));
+		root.then(flag("enable", (source, value) -> flagValue(source, "enable", value)));
+		root.then(flag("isolation", (source, value) -> flagValue(source, "isolation", value)));
+		root.then(flag("allowmismatchedseed", SeedgenMod::allowMismatchedSeed));
 		root.then(
-				ClientCommands.literal("progress")
-						.executes(context -> sendProgress(context.getSource()))
-						.then(
-								ClientCommands.literal("on")
-										.executes(
-												context -> setProgress(context.getSource(), true)))
-						.then(
-								ClientCommands.literal("off")
-										.executes(
-												context -> setProgress(context.getSource(), false)))
-						.then(
-								ClientCommands.literal("toggle")
-										.executes(
-												context ->
-														setProgress(
-																context.getSource(),
-																!config.showProgress))));
+				flag(
+						"progress",
+						(source, value) ->
+								value == null
+										? sendProgress(source)
+										: setProgress(source, select(value, config.showProgress))));
 		root.then(
-				ClientCommands.literal("generateforfreecam")
-						.executes(context -> sendFreecam(context.getSource()))
-						.then(
-								ClientCommands.literal("on")
-										.executes(context -> setFreecam(context.getSource(), true)))
-						.then(
-								ClientCommands.literal("off")
-										.executes(
-												context -> setFreecam(context.getSource(), false)))
-						.then(
-								ClientCommands.literal("toggle")
-										.executes(
-												context ->
-														setFreecam(
-																context.getSource(),
-																!config.generateForFreecam))));
+				flag(
+						"generateforfreecam",
+						(source, value) ->
+								value == null
+										? sendFreecam(source)
+										: setFreecam(
+												source, select(value, config.generateForFreecam))));
 		root.then(
-				ClientCommands.literal("generateforworldmapcenter")
-						.executes(context -> sendWorldMapCenter(context.getSource()))
-						.then(
-								ClientCommands.literal("on")
-										.executes(
-												context ->
-														setWorldMapCenter(
-																context.getSource(), true)))
-						.then(
-								ClientCommands.literal("off")
-										.executes(
-												context ->
-														setWorldMapCenter(
-																context.getSource(), false)))
-						.then(
-								ClientCommands.literal("toggle")
-										.executes(
-												context ->
-														setWorldMapCenter(
-																context.getSource(),
-																!config.generateForWorldMapCenter))));
+				flag(
+						"generateforworldmapcenter",
+						(source, value) ->
+								value == null
+										? sendWorldMapCenter(source)
+										: setWorldMapCenter(
+												source,
+												select(value, config.generateForWorldMapCenter))));
 		root.then(
-				ClientCommands.literal("seed")
-						.executes(context -> sendSeed(context.getSource()))
+				textOption("seed")
 						.then(
-								ClientCommands.argument("seed", LongArgumentType.longArg())
-										.requires(ignored -> getLocalServerSeed() == null)
-										.executes(
-												context ->
-														setSeed(
-																context.getSource(),
-																LongArgumentType.getLong(
-																		context, "seed")))));
-		return root;
+								ClientCommands.literal("unset")
+										.executes(context -> unsetSeed(context.getSource()))));
+		var world = ClientCommands.literal("world");
+		world.then(
+				ClientCommands.literal("info").executes(c -> world(c.getSource(), "info", null)));
+		world.then(textOption("type"));
+		world.then(flag("structures", (source, value) -> world(source, "structures", value)));
+		world.then(
+				ClientCommands.literal("reset").executes(c -> world(c.getSource(), "reset", "")));
+		world.then(
+				ClientCommands.literal("generator")
+						.executes(c -> world(c.getSource(), "generator", null))
+						.then(
+								ClientCommands.literal("reset")
+										.executes(c -> world(c.getSource(), "generator", "{}")))
+						.then(
+								ClientCommands.literal("set")
+										.then(
+												ClientCommands.argument(
+																"json",
+																StringArgumentType.greedyString())
+														.executes(
+																c ->
+																		world(
+																				c.getSource(),
+																				"generator",
+																				StringArgumentType
+																						.getString(
+																								c,
+																								"json"))))));
+		return root.then(world);
 	}
 
-	public static boolean isEnabled() {
-		return config != null && config.enable;
+	private static LiteralArgumentBuilder<FabricClientCommandSource> textOption(String name) {
+		var argument =
+				ClientCommands.argument(name, StringArgumentType.greedyString())
+						.executes(
+								c ->
+										world(
+												c.getSource(),
+												name,
+												StringArgumentType.getString(c, name)));
+		if (name.equals("type")) {
+			argument.suggests(
+					(context, builder) ->
+							SharedSuggestionProvider.suggestResource(
+									WorldSetting.SUPPORTED_TYPES.stream().map(Identifier::parse),
+									builder));
+		}
+		return ClientCommands.literal(name)
+				.executes(c -> world(c.getSource(), name, null))
+				.then(argument);
 	}
 
-	private static int setEnabled(FabricClientCommandSource source, boolean enabled) {
-		config.enable = enabled;
-		config.save();
-		if (!enabled) {
-			SeedgenGenerationService.invalidate();
+	private static LiteralArgumentBuilder<FabricClientCommandSource> flag(
+			String name, BiFunction<FabricClientCommandSource, String, Integer> action) {
+		var node = ClientCommands.literal(name).executes(c -> action.apply(c.getSource(), null));
+		for (String value : new String[] {"true", "false", "toggle"}) {
+			node.then(
+					ClientCommands.literal(value)
+							.executes(c -> action.apply(c.getSource(), value)));
+		}
+		return node;
+	}
+
+	private static boolean select(String value, boolean old) {
+		return "toggle".equals(value) ? !old : Boolean.parseBoolean(value);
+	}
+
+	private static int allowMismatchedSeed(FabricClientCommandSource source, String value) {
+		if (value != null) {
+			config.allowMismatchedSeed = select(value, config.allowMismatchedSeed);
+			config.save();
 		}
 		source.sendFeedback(
 				Component.translatable(
-						enabled ? "command.seedgen.enabled" : "command.seedgen.disabled"));
+						config.allowMismatchedSeed
+								? "command.seedgen.allow_mismatched_seed.on"
+								: "command.seedgen.allow_mismatched_seed.off"));
 		return Command.SINGLE_SUCCESS;
 	}
 
+	private static int error(FabricClientCommandSource source, String key) {
+		source.sendError(Component.translatable(key));
+		return 0;
+	}
+
+	private static int flagValue(FabricClientCommandSource source, String name, String value) {
+		Current current = current(Minecraft.getInstance());
+		if (current.save == null) return error(source, "command.seedgen.no_server");
+		boolean enable = name.equals("enable");
+		boolean result;
+		if (enable) {
+			if (value != null) current.save.enable = select(value, current.enabled());
+			result = current.enabled();
+		} else if (current.save instanceof SeedgenConfig.Server server) {
+			if (value != null) server.seedIsolation = select(value, server.seedIsolation);
+			result = server.seedIsolation;
+		} else {
+			return error(source, "command.seedgen.server_only");
+		}
+		if (value != null) {
+			config.save();
+		}
+		source.sendFeedback(
+				Component.translatable(
+						enable ? "command.seedgen.enable" : "command.seedgen.isolation",
+						optionState(result)));
+		return Command.SINGLE_SUCCESS;
+	}
+
+	private static WorldSetting edit(WorldSetting settings, String field, String value) {
+		return switch (field) {
+			case "seed" -> settings.withSeed(value);
+			case "type" -> settings.withType(value);
+			case "structures" -> settings.withStructures(select(value, settings.structures()));
+			case "generator" -> settings.withGenerator(value);
+			case "reset" -> WorldSetting.DEFAULT;
+			default -> throw new IllegalArgumentException(field);
+		};
+	}
+
+	private static int unsetSeed(FabricClientCommandSource source) {
+		Current current = current(Minecraft.getInstance());
+		if (current.save == null) return error(source, "command.seedgen.no_server");
+		if (!(current.save instanceof SeedgenConfig.Server server)) {
+			return error(source, "command.seedgen.local_read_only");
+		}
+		if (server.seedIsolation && current.hash == null) {
+			return error(source, "command.seedgen.no_hash");
+		}
+		server.unsetSeed(current.hash);
+		config.save();
+		source.sendFeedback(Component.translatable("command.seedgen.world.seed_cleared"));
+		return Command.SINGLE_SUCCESS;
+	}
+
+	private static int world(FabricClientCommandSource source, String field, String value) {
+		Minecraft client = Minecraft.getInstance();
+		Current current = current(client);
+		if (current.save == null) return error(source, "command.seedgen.no_server");
+		var local = client.getSingleplayerServer();
+		if (local != null) {
+			if (value != null) return error(source, "command.seedgen.local_read_only");
+			var worldgen = local.getWorldGenSettings();
+			String type =
+					WorldPresets.fromSettings(worldgen.dimensions())
+							.map(preset -> preset.identifier().toString())
+							.orElse("custom");
+			String generatorSettings = "{}";
+			if (worldgen.dimensions().overworld() instanceof FlatLevelSource flat) {
+				var ops = local.registryAccess().createSerializationContext(JsonOps.INSTANCE);
+				generatorSettings =
+						FlatLevelGeneratorSettings.CODEC
+								.encodeStart(ops, flat.settings())
+								.result()
+								.map(Object::toString)
+								.orElse("{}");
+			}
+			var settings =
+					new WorldSetting(
+							Long.toString(current.seed),
+							type,
+							worldgen.options().generateStructures(),
+							generatorSettings);
+			source.sendFeedback(worldValue(settings, field));
+			return Command.SINGLE_SUCCESS;
+		}
+		var server = (SeedgenConfig.Server) current.save;
+		WorldSetting settings = current.settings == null ? WorldSetting.DEFAULT : current.settings;
+		if (value != null) {
+			if (server.seedIsolation && current.hash == null) {
+				return error(source, "command.seedgen.no_hash");
+			}
+			try {
+				settings = edit(settings, field, value);
+			} catch (JsonParseException invalid) {
+				return error(source, "command.seedgen.invalid_json");
+			}
+			server.update(current.hash, settings);
+			config.save();
+		}
+		if (field.equals("info")) {
+			source.sendFeedback(
+					Component.translatable(
+							"command.seedgen.world.isolation_info",
+							optionState(server.seedIsolation),
+							valueOrUnset(current.hash)));
+		}
+		source.sendFeedback(worldValue(settings, field));
+		if (value == null && field.equals("type")) {
+			source.sendFeedback(
+					Component.translatable(
+							"command.seedgen.world.type_options",
+							String.join(", ", WorldSetting.SUPPORTED_TYPES)));
+		}
+		if (value != null
+				&& field.equals("seed")
+				&& current.hash != null
+				&& isSeedMismatch(configuredSeed(settings), current.hash)) {
+			Component message = seedMismatchMessage(settings.seed());
+			if (config.allowMismatchedSeed) {
+				source.sendFeedback(message);
+			} else {
+				source.sendError(message);
+			}
+		}
+		return Command.SINGLE_SUCCESS;
+	}
+
+	private static Component worldValue(WorldSetting settings, String field) {
+		return switch (field) {
+			case "seed" ->
+					settings.seed().isBlank()
+							? Component.translatable("command.seedgen.world.seed_unset")
+							: Component.translatable("command.seedgen.world.seed", settings.seed());
+			case "type" ->
+					Component.translatable(
+							"command.seedgen.world.type", worldType(settings.type()));
+			case "structures" ->
+					Component.translatable(
+							"command.seedgen.world.structures", optionState(settings.structures()));
+			case "generator" ->
+					Component.translatable(
+							"command.seedgen.world.generator", settings.generatorSettings());
+			case "info", "reset" ->
+					Component.translatable(
+							field.equals("reset")
+									? "command.seedgen.world.reset"
+									: "command.seedgen.world.info",
+							worldValue(settings, "seed"),
+							worldValue(settings, "type"),
+							worldValue(settings, "structures"),
+							worldValue(settings, "generator"));
+			default -> throw new IllegalArgumentException(field);
+		};
+	}
+
+	private static Component worldType(String type) {
+		if (type.equals("custom")) return Component.translatable("generator.custom");
+		return Component.translatableWithFallback("generator." + type.replace(':', '.'), type);
+	}
+
+	private static Component optionState(boolean enabled) {
+		return Component.translatable(
+				enabled ? "command.seedgen.option.on" : "command.seedgen.option.off");
+	}
+
 	private static int sendStatus(FabricClientCommandSource source) {
-		String worldKey = requireCurrentWorld(source);
-		if (worldKey == null) {
-			return 0;
+		Current current = current(Minecraft.getInstance());
+		if (current.save == null) {
+			return error(source, "command.seedgen.no_server");
 		}
 		source.sendFeedback(
 				Component.translatable(
 						"command.seedgen.status",
-						Component.translatable(
-								config.enable
-										? "command.seedgen.option.on"
-										: "command.seedgen.option.off"),
+						optionState(current.enabled()),
 						getCurrentWorldLabel(),
-						seedText(getEffectiveSeed(Minecraft.getInstance(), worldKey)),
+						valueOrUnset(current.seed),
 						config.radius,
-						Component.translatable(
-								config.generateForFreecam
-										? "command.seedgen.option.on"
-										: "command.seedgen.option.off"),
-						Component.translatable(
-								config.generateForWorldMapCenter
-										? "command.seedgen.option.on"
-										: "command.seedgen.option.off"),
+						optionState(config.generateForFreecam),
+						optionState(config.generateForWorldMapCenter),
 						SeedgenGenerationService.describeState()));
 		return Command.SINGLE_SUCCESS;
 	}
@@ -295,95 +582,20 @@ public final class SeedgenMod implements ClientModInitializer {
 		return Command.SINGLE_SUCCESS;
 	}
 
-	private static int sendSeed(FabricClientCommandSource source) {
-		String worldKey = requireCurrentWorld(source);
-		if (worldKey == null) {
-			return 0;
-		}
-		source.sendFeedback(
-				Component.translatable(
-						"command.seedgen.seed",
-						getCurrentWorldLabel(),
-						seedText(getEffectiveSeed(Minecraft.getInstance(), worldKey))));
-		return Command.SINGLE_SUCCESS;
+	private static Component valueOrUnset(Object value) {
+		return value == null
+				? Component.translatable("command.seedgen.option.unset")
+				: Component.literal(value.toString());
 	}
 
-	private static int setSeed(FabricClientCommandSource source, long seed) {
-		if (getLocalServerSeed() != null) {
-			source.sendError(Component.translatable("command.seedgen.seed_local_read_only"));
-			return 0;
-		}
-		String worldKey = requireCurrentWorld(source);
-		if (worldKey == null) {
-			return 0;
-		}
-		config.seeds.put(worldKey, seed);
-		config.save();
-		SeedgenGenerationService.invalidate();
-		source.sendFeedback(
-				Component.translatable("command.seedgen.seed_set", getCurrentWorldLabel(), seed));
-		return Command.SINGLE_SUCCESS;
-	}
-
-	private static String seedText(Long seed) {
-		return seed == null
-				? Component.translatable("command.seedgen.seed_unset").getString()
-				: Long.toString(seed);
-	}
-
-	private static String requireCurrentWorld(FabricClientCommandSource source) {
-		String worldKey = getCurrentWorldKey();
-		if (worldKey == null) {
-			source.sendError(Component.translatable("command.seedgen.no_server"));
-		}
-		return worldKey;
-	}
-
-	private static String getCurrentWorldKey() {
+	private static Component getCurrentWorldLabel() {
 		Minecraft client = Minecraft.getInstance();
 		if (client.getSingleplayerServer() != null) {
-			return "singleplayer:"
-					+ client.getSingleplayerServer()
-							.getWorldPath(LevelResource.ROOT)
-							.toAbsolutePath()
-							.normalize();
+			return Component.literal(client.getSingleplayerServer().getWorldData().getLevelName());
 		}
 		ServerData server = client.getCurrentServer();
-		if (server == null || server.ip == null || server.ip.isBlank()) {
-			return null;
-		}
-		return server.ip;
-	}
-
-	private static String getCurrentWorldLabel() {
-		Minecraft client = Minecraft.getInstance();
-		if (client.getSingleplayerServer() != null) {
-			return client.getSingleplayerServer().getWorldData().getLevelName();
-		}
-		ServerData server = client.getCurrentServer();
-		return server == null ? "unknown" : server.ip;
-	}
-
-	private static Long getEffectiveSeed(Minecraft client, String worldKey) {
-		Long localSeed = getLocalServerSeed(client);
-		if (localSeed != null) {
-			return localSeed;
-		}
-		return worldKey == null ? null : config.seeds.get(worldKey);
-	}
-
-	private static Long getLocalServerSeed() {
-		return getLocalServerSeed(Minecraft.getInstance());
-	}
-
-	private static Long getLocalServerSeed(Minecraft client) {
-		if (client.getSingleplayerServer() == null) {
-			return null;
-		}
-		try {
-			return client.getSingleplayerServer().getWorldGenSettings().options().seed();
-		} catch (RuntimeException ignored) {
-			return null;
-		}
+		return server == null
+				? Component.translatable("command.seedgen.world.unknown")
+				: Component.literal(server.ip);
 	}
 }

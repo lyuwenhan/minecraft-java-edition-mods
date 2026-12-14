@@ -1,0 +1,16 @@
+config-version = "2.9"
+bind = "127.0.0.1:25565"
+motd = "Seedgen local test"
+show-max-players = 12
+online-mode = false
+force-key-authentication = false
+player-info-forwarding-mode = "NONE"
+forwarding-secret-file = "forwarding.secret"
+
+[servers]
+server1 = "127.0.0.1:25566"
+server2 = "127.0.0.1:25567"
+server3 = "127.0.0.1:25568"
+try = ["server1", "server2", "server3"]
+
+[forced-hosts]

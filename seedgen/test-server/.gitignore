@@ -1,0 +1,4 @@
+/server[123]/*
+!/server[123]/server.properties
+/velocity/*
+!/velocity/velocity.toml

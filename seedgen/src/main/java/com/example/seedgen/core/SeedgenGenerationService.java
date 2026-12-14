@@ -1,6 +1,7 @@
 package com.example.seedgen.core;
 
 import com.example.seedgen.SeedgenConfig;
+import com.example.seedgen.WorldSetting;
 import com.example.seedgen.freecam.FreecamGenerationTargetProvider;
 import com.example.seedgen.journeymap.JourneyMapCompat;
 import com.example.seedgen.player.PlayerGenerationTargetProvider;
@@ -42,11 +43,6 @@ import net.minecraft.world.level.StructureManager;
 import net.minecraft.world.level.WorldGenLevel;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.BiomeManager;
-import net.minecraft.world.level.biome.BiomeSource;
-import net.minecraft.world.level.biome.MultiNoiseBiomeSource;
-import net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterList;
-import net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterLists;
-import net.minecraft.world.level.biome.TheEndBiomeSource;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.EntityBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -69,7 +65,7 @@ import net.minecraft.world.level.chunk.status.ChunkStep;
 import net.minecraft.world.level.chunk.status.WorldGenContext;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
-import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
+import net.minecraft.world.level.levelgen.NoiseRouterData;
 import net.minecraft.world.level.levelgen.RandomState;
 import net.minecraft.world.level.levelgen.WorldOptions;
 import net.minecraft.world.level.levelgen.blending.Blender;
@@ -110,6 +106,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Predicate;
 
 public final class SeedgenGenerationService {
 	private static final Logger LOGGER = LoggerFactory.getLogger("seedgen");
@@ -135,6 +132,7 @@ public final class SeedgenGenerationService {
 	private static final long NO_ACTIVE_REGION = Long.MIN_VALUE;
 
 	private static volatile Session session;
+	private static SearchProgress savedSearchProgress;
 	private static volatile Component state =
 			Component.translatable("command.seedgen.state.inactive");
 
@@ -147,25 +145,41 @@ public final class SeedgenGenerationService {
 	public static void tick(
 			Minecraft client,
 			SeedgenConfig config,
-			String serverAddress,
+			boolean enabled,
+			WorldSetting settings,
 			Long effectiveSeed,
+			Long seedHash,
 			GeneratedChunkReceiver receiver) {
-		if (!config.enable || client.level == null || serverAddress == null) {
+		if (!enabled || client.level == null) {
 			retire(
 					Component.translatable(
-							config.enable
+							enabled
 									? "command.seedgen.state.waiting_world"
 									: "command.seedgen.state.disabled"));
 			return;
 		}
 
+		ClientLevel level = client.level;
+		SearchTarget searchTarget =
+				receiver == null || !receiver.isLive()
+						? null
+						: new SearchTarget(level, seedHash, receiver.destinationKey());
+		if (savedSearchProgress != null && !savedSearchProgress.target().equals(searchTarget)) {
+			savedSearchProgress = null;
+		}
+
 		Long seed = effectiveSeed;
 		if (seed == null) {
-			retire(Component.translatable("command.seedgen.state.no_seed"));
+			retire(Component.translatable("command.seedgen.state.no_seed"), searchTarget);
+			return;
+		}
+		if (!config.allowMismatchedSeed
+				&& seedHash != null
+				&& BiomeManager.obfuscateSeed(seed) != seedHash) {
+			retire(Component.translatable("command.seedgen.state.seed_mismatch"), searchTarget);
 			return;
 		}
 
-		ClientLevel level = client.level;
 		configureWorkers(config.threads);
 		ResourceKey<Level> dimension = level.dimension();
 		if (!isSupportedDimension(dimension)) {
@@ -176,7 +190,7 @@ public final class SeedgenGenerationService {
 			return;
 		}
 
-		if (receiver == null || !receiver.isLive()) {
+		if (searchTarget == null) {
 			retire(Component.translatable("command.seedgen.state.destination_not_ready"));
 			return;
 		}
@@ -211,10 +225,9 @@ public final class SeedgenGenerationService {
 		int journeyMapRadius = journeyMapTarget.radius();
 		Session current = session;
 		if (current != null
-				&& (current.level != level
+				&& (!current.searchTarget.equals(searchTarget)
 						|| current.seed != seed
-						|| !Objects.equals(
-								current.receiver.destinationKey(), receiver.destinationKey()))) {
+						|| !current.settings.equals(settings))) {
 			current.retire();
 			state = Component.translatable("command.seedgen.state.restarting");
 		}
@@ -222,17 +235,18 @@ public final class SeedgenGenerationService {
 			if (!current.isDrained()) {
 				return;
 			}
-			current.closeContext();
-			session = null;
+			closeRetiredSession(current, searchTarget);
 			current = null;
 		}
 
 		if (current == null) {
 			current =
 					new Session(
-							level,
+							searchTarget,
+							savedSearchProgress,
 							receiver,
 							seed,
+							settings,
 							dimension,
 							playerTarget.unitX(),
 							playerTarget.unitZ(),
@@ -244,6 +258,7 @@ public final class SeedgenGenerationService {
 							journeyMapCenter,
 							journeyMapRadius,
 							config.threads);
+			savedSearchProgress = null;
 			session = current;
 			state =
 					Component.translatable(
@@ -264,13 +279,9 @@ public final class SeedgenGenerationService {
 		current.pump();
 	}
 
-	public static void invalidate() {
-		retire(Component.translatable("command.seedgen.state.restarting"));
-	}
-
 	public static Component describeState() {
 		Session current = session;
-		if (current == null) {
+		if (current == null || !current.windowReady) {
 			return state;
 		}
 		int completed = current.countState(CHUNK_STATE_FINISHED);
@@ -320,16 +331,44 @@ public final class SeedgenGenerationService {
 
 	public record ProgressSnapshot(Object sessionKey, float progress, boolean complete) {}
 
+	private record SearchTarget(ClientLevel level, Long seedHash, Object destinationKey) {}
+
+	private record SearchProgress(
+			SearchTarget target,
+			ChunkStateTable chunkStates,
+			int generatedChunks,
+			int skippedExisting) {}
+
 	private static void retire(Component reason) {
+		retire(reason, null);
+	}
+
+	private static void retire(Component reason, SearchTarget searchTarget) {
+		if (searchTarget == null) {
+			savedSearchProgress = null;
+		}
 		Session current = session;
 		if (current != null) {
 			current.retire();
 			if (current.isDrained()) {
-				current.closeContext();
-				session = null;
+				closeRetiredSession(current, searchTarget);
 			}
 		}
 		state = reason;
+	}
+
+	private static void closeRetiredSession(Session current, SearchTarget searchTarget) {
+		if (current.searchTarget.equals(searchTarget)) {
+			current.chunkStates.keepCompleted();
+			savedSearchProgress =
+					new SearchProgress(
+							searchTarget,
+							current.chunkStates,
+							current.generatedChunks.get(),
+							current.skippedExisting.get());
+		}
+		current.closeContext();
+		session = null;
 	}
 
 	private static boolean isSupportedDimension(ResourceKey<Level> dimension) {
@@ -353,9 +392,11 @@ public final class SeedgenGenerationService {
 	}
 
 	private static final class Session {
+		private final SearchTarget searchTarget;
 		private final ClientLevel level;
 		private final GeneratedChunkReceiver receiver;
 		private final long seed;
+		private final WorldSetting settings;
 		private volatile int centerX;
 		private volatile int centerZ;
 		private volatile int radius;
@@ -384,7 +425,7 @@ public final class SeedgenGenerationService {
 		private final Set<Long> freecamBackgroundRegionCoverage = new HashSet<>();
 		private final Set<Long> xaeroMapBackgroundRegionCoverage = new HashSet<>();
 		private final Set<Long> journeyMapBackgroundRegionCoverage = new HashSet<>();
-		private final ChunkStateTable chunkStates = new ChunkStateTable();
+		private final ChunkStateTable chunkStates;
 		private final Set<Long> queuedRegions = ConcurrentHashMap.newKeySet();
 		private final ConcurrentLinkedDeque<Long> pending = new ConcurrentLinkedDeque<>();
 		private final ConcurrentLinkedDeque<Long> pendingRegions = new ConcurrentLinkedDeque<>();
@@ -413,9 +454,11 @@ public final class SeedgenGenerationService {
 		private volatile boolean retiring;
 
 		private Session(
-				ClientLevel level,
+				SearchTarget searchTarget,
+				SearchProgress previousProgress,
 				GeneratedChunkReceiver receiver,
 				long seed,
+				WorldSetting settings,
 				ResourceKey<Level> dimension,
 				int centerX,
 				int centerZ,
@@ -427,9 +470,19 @@ public final class SeedgenGenerationService {
 				long tertiaryPriorityCenter,
 				int tertiaryPriorityRadius,
 				int workerCount) {
-			this.level = level;
+			this.searchTarget = searchTarget;
+			this.level = searchTarget.level();
 			this.receiver = receiver;
+			this.chunkStates =
+					previousProgress == null
+							? new ChunkStateTable()
+							: previousProgress.chunkStates();
+			if (previousProgress != null) {
+				generatedChunks.set(previousProgress.generatedChunks());
+				skippedExisting.set(previousProgress.skippedExisting());
+			}
 			this.seed = seed;
+			this.settings = settings;
 			this.centerX = centerX;
 			this.centerZ = centerZ;
 			this.radius = radius;
@@ -454,7 +507,7 @@ public final class SeedgenGenerationService {
 			EXECUTOR.execute(
 					() -> {
 						try {
-							context = GenerationContext.create(level, dimension, seed);
+							context = GenerationContext.create(level, dimension, seed, settings);
 							if (!retiring && session == this) {
 								state =
 										Component.translatable(
@@ -808,7 +861,9 @@ public final class SeedgenGenerationService {
 					activeRegion = NO_ACTIVE_REGION;
 				}
 				for (long region : orderedRegions) {
-					if ((!keepActive || region != activeRegion) && queuedRegions.add(region)) {
+					if ((!keepActive || region != activeRegion)
+							&& !chunkStates.isFinishedRegion(region)
+							&& queuedRegions.add(region)) {
 						pendingRegions.addLast(region);
 					}
 				}
@@ -1250,6 +1305,16 @@ public final class SeedgenGenerationService {
 			regions.keySet().retainAll(regionKeys);
 		}
 
+		private void keepCompleted() {
+			regions.values().removeIf(region -> !region.keepCompleted());
+		}
+
+		private boolean isFinishedRegion(long key) {
+			RegionChunkStates region = regions.get(key);
+			return region != null
+					&& region.count(CHUNK_STATE_FINISHED) == REGION_CHUNK_SIZE * REGION_CHUNK_SIZE;
+		}
+
 		private boolean contains(long chunk, int state) {
 			RegionChunkStates region = regions.get(regionKey(chunk));
 			return region != null && region.contains(index(chunk), state);
@@ -1289,6 +1354,21 @@ public final class SeedgenGenerationService {
 		private int queued;
 		private int active;
 		private int failed;
+
+		private synchronized boolean keepCompleted() {
+			if (finished == 0) return false;
+			if (queued == 0 && active == 0 && failed == 0) return true;
+			finished = 0;
+			for (int index = 0; index < states.length; index++) {
+				boolean success =
+						(states[index] & (CHUNK_STATE_FINISHED | CHUNK_STATE_FAILED))
+								== CHUNK_STATE_FINISHED;
+				states[index] = (byte) (success ? CHUNK_STATE_FINISHED : 0);
+				if (success) finished++;
+			}
+			queued = active = failed = 0;
+			return finished > 0;
+		}
 
 		private synchronized boolean contains(int index, int state) {
 			return (states[index] & state) != 0;
@@ -1367,9 +1447,7 @@ public final class SeedgenGenerationService {
 	}
 
 	private static boolean generateOne(Session owner, int chunkX, int chunkZ, boolean forcedRetry) {
-		if (owner.retiring || !owner.receiver.isLive()) {
-			throw new CancellationException("Seedgen world is no longer live");
-		}
+		checkSearchDestination(owner);
 		if (!forcedRetry && owner.receiver.hasData(owner.context.height, chunkX, chunkZ)) {
 			owner.skippedExisting.incrementAndGet();
 			return true;
@@ -1387,8 +1465,18 @@ public final class SeedgenGenerationService {
 		}
 
 		LevelLightEngine lightEngine = owner.context.light(chunkX, chunkZ);
+		checkSearchDestination(owner);
 		owner.receiver.receive(chunk, lightEngine);
 		return true;
+	}
+
+	private static void checkSearchDestination(Session owner) {
+		if (owner.retiring
+				|| !owner.receiver.isLive()
+				|| !Objects.equals(
+						owner.searchTarget.destinationKey(), owner.receiver.destinationKey())) {
+			throw new CancellationException("Seedgen generation destination changed");
+		}
 	}
 
 	private static String failureReason(Throwable throwable) {
@@ -1446,6 +1534,7 @@ public final class SeedgenGenerationService {
 		private final LocalWorld localWorld;
 		private final WorldGenLevel world;
 		private final StructureManager structures;
+		private final boolean generateStructures;
 		private final WorldGenContext nativeContext;
 		private volatile boolean cancelled;
 		private boolean closed;
@@ -1462,7 +1551,8 @@ public final class SeedgenGenerationService {
 				ResourceKey<Level> dimension,
 				ServerLevel serverLevel,
 				StructureTemplateManager structureTemplates,
-				ChunkGeneratorStructureState structureState) {
+				ChunkGeneratorStructureState structureState,
+				boolean generateStructures) {
 			this.sourceLevel = sourceLevel;
 			this.registries = registries;
 			this.height = height;
@@ -1475,7 +1565,8 @@ public final class SeedgenGenerationService {
 			this.serverLevel = serverLevel;
 			this.structureTemplates = structureTemplates;
 			this.structureState = structureState;
-			if (serverLevel == null) {
+			this.generateStructures = generateStructures;
+			if (serverLevel == null && generateStructures) {
 				structureState.ensureStructuresGenerated();
 			}
 			for (int index = 0; index < writeLocks.length; index++) {
@@ -1484,7 +1575,8 @@ public final class SeedgenGenerationService {
 			this.localWorld = new LocalWorld(this, chunks);
 			this.world = localWorld.proxy();
 			this.structures =
-					new StructureManager(world, new WorldOptions(seed, true, false), null);
+					new StructureManager(
+							world, new WorldOptions(seed, generateStructures, false), null);
 			this.nativeContext =
 					serverLevel == null
 							? null
@@ -1498,7 +1590,7 @@ public final class SeedgenGenerationService {
 		}
 
 		private static GenerationContext create(
-				ClientLevel level, ResourceKey<Level> dimension, long seed) {
+				ClientLevel level, ResourceKey<Level> dimension, long seed, WorldSetting settings) {
 			Minecraft client = Minecraft.getInstance();
 			if (client.getSingleplayerServer() != null) {
 				ServerLevel serverLevel = client.getSingleplayerServer().getLevel(dimension);
@@ -1533,54 +1625,22 @@ public final class SeedgenGenerationService {
 							dimension,
 							serverLevel,
 							serverLevel.getStructureTemplateManager(),
-							virtualStructureState);
+							virtualStructureState,
+							client.getSingleplayerServer()
+									.getWorldGenSettings()
+									.options()
+									.generateStructures());
 				}
 			}
 
 			RegistryAccess registries = worldgenRegistries();
-			Holder<NoiseGeneratorSettings> settings;
-			BiomeSource biomes;
-			if (Level.OVERWORLD.equals(dimension)) {
-				settings =
-						registries
-								.lookupOrThrow(Registries.NOISE_SETTINGS)
-								.getOrThrow(NoiseGeneratorSettings.OVERWORLD);
-				Holder<MultiNoiseBiomeSourceParameterList> preset =
-						registries
-								.lookupOrThrow(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST)
-								.getOrThrow(MultiNoiseBiomeSourceParameterLists.OVERWORLD);
-				biomes = MultiNoiseBiomeSource.createFromPreset(preset);
-			} else if (Level.NETHER.equals(dimension)) {
-				settings =
-						registries
-								.lookupOrThrow(Registries.NOISE_SETTINGS)
-								.getOrThrow(NoiseGeneratorSettings.NETHER);
-				Holder<MultiNoiseBiomeSourceParameterList> preset =
-						registries
-								.lookupOrThrow(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST)
-								.getOrThrow(MultiNoiseBiomeSourceParameterLists.NETHER);
-				biomes = MultiNoiseBiomeSource.createFromPreset(preset);
-			} else if (Level.END.equals(dimension)) {
-				settings =
-						registries
-								.lookupOrThrow(Registries.NOISE_SETTINGS)
-								.getOrThrow(NoiseGeneratorSettings.END);
-				HolderGetter<Biome> biomeLookup = registries.lookupOrThrow(Registries.BIOME);
-				biomes = TheEndBiomeSource.create(biomeLookup);
-			} else {
-				throw new IllegalArgumentException(
-						"Unsupported dimension " + dimension.identifier());
-			}
-
-			HolderGetter<NormalNoise> noises = registries.lookupOrThrow(Registries.NOISE);
-			NoiseBasedChunkGenerator structureGenerator =
-					new NoiseBasedChunkGenerator(biomes, settings);
+			ChunkGenerator structureGenerator =
+					WorldGenerators.create(registries, dimension, settings);
 			ChunkGenerator generator =
 					SeedgenWorldgenRules.simplifyGenerator(
 							structureGenerator, registries, dimension);
-			NoiseGeneratorSettings activeSettings =
-					((NoiseBasedChunkGenerator) generator).generatorSettings().value();
-			RandomState randomState = RandomState.create(noises, seed, activeSettings);
+			HolderGetter<NormalNoise> noises = registries.lookupOrThrow(Registries.NOISE);
+			RandomState randomState = randomState(noises, seed, generator);
 			LevelHeightAccessor height =
 					LevelHeightAccessor.create(level.getMinY(), level.getHeight());
 			StructureTemplateManager templates =
@@ -1589,7 +1649,10 @@ public final class SeedgenGenerationService {
 							null,
 							DataFixers.getDataFixer(),
 							registries.lookupOrThrow(Registries.BLOCK));
-			RandomState structureRandomState = RandomState.create(noises, seed, settings.value());
+			RandomState structureRandomState =
+					generator == structureGenerator
+							? randomState
+							: randomState(noises, seed, structureGenerator);
 			ChunkGeneratorStructureState structureState =
 					structureGenerator.createState(
 							registries.lookupOrThrow(Registries.STRUCTURE_SET),
@@ -1608,7 +1671,21 @@ public final class SeedgenGenerationService {
 					dimension,
 					null,
 					templates,
-					structureState);
+					structureState,
+					settings.structures());
+		}
+
+		private static RandomState randomState(
+				HolderGetter<NormalNoise> noises, long seed, ChunkGenerator generator) {
+			return generator instanceof NoiseBasedChunkGenerator noise
+					? RandomState.create(noises, seed, noise.generatorSettings().value())
+					: RandomState.create(
+							noises,
+							seed,
+							false,
+							Blocks.STONE.defaultBlockState(),
+							63,
+							NoiseRouterData.none());
 		}
 
 		private static RegistryAccess worldgenRegistries() {
@@ -1730,7 +1807,7 @@ public final class SeedgenGenerationService {
 															nativeCache(x, z, step),
 															chunk)
 													.join());
-						} else {
+						} else if (generateStructures) {
 							WorldgenSeedContext.run(
 									seed,
 									structureTemplates,
@@ -2458,11 +2535,17 @@ public final class SeedgenGenerationService {
 
 	private static final class ChunkTransaction {
 		private final GenerationContext context;
+		private final LevelLightEngine lightEngine;
 		private final Map<Long, TransactionalProtoChunk> shadows = new HashMap<>();
 		private boolean committed;
 
 		private ChunkTransaction(GenerationContext context) {
 			this.context = context;
+			this.lightEngine =
+					new LevelLightEngine(
+							new VirtualLightChunkGetter(context),
+							true,
+							context.sourceLevel.dimensionType().hasSkyLight());
 		}
 
 		private ProtoChunk shadow(ProtoChunk original) {
@@ -2471,7 +2554,7 @@ public final class SeedgenGenerationService {
 			}
 			return shadows.computeIfAbsent(
 					ChunkPos.pack(original.getPos().x(), original.getPos().z()),
-					ignored -> new TransactionalProtoChunk(context, original));
+					ignored -> new TransactionalProtoChunk(context, original, lightEngine));
 		}
 
 		private ProtoChunk view(ProtoChunk original) {
@@ -2496,13 +2579,17 @@ public final class SeedgenGenerationService {
 
 	private static final class TransactionalProtoChunk extends ProtoChunk {
 		private final ProtoChunk original;
+		private final RegistryAccess registries;
 		private final boolean[] ownedSections;
 		private boolean initializing = true;
 		private boolean metadataDirty;
 
-		private TransactionalProtoChunk(GenerationContext context, ProtoChunk original) {
+		private TransactionalProtoChunk(
+				GenerationContext context, ProtoChunk original, LevelLightEngine lightEngine) {
 			super(original.getPos(), UpgradeData.EMPTY, context.height, context.containers, null);
 			this.original = original;
+			this.registries = context.registries;
+			setLightEngine(lightEngine);
 			LevelChunkSection[] sourceSections = original.getSections();
 			LevelChunkSection[] workingSections = super.getSections();
 			System.arraycopy(sourceSections, 0, workingSections, 0, sourceSections.length);
@@ -2515,20 +2602,7 @@ public final class SeedgenGenerationService {
 			setAllReferences(new HashMap<>(original.getAllReferences()));
 			for (Map.Entry<BlockPos, BlockEntity> entry : original.getBlockEntities().entrySet()) {
 				BlockPos position = entry.getKey();
-				BlockEntity clone =
-						BlockEntity.loadStatic(
-								position,
-								original.getBlockState(position),
-								entry.getValue().saveWithFullMetadata(context.registries),
-								context.registries);
-				if (clone != null) {
-					setBlockEntity(clone);
-				} else {
-					throw new IllegalStateException(
-							"Cannot clone block entity at "
-									+ position
-									+ " for feature transaction");
-				}
+				setBlockEntity(copyBlockEntity(entry.getValue(), original.getBlockState(position)));
 			}
 			for (Map.Entry<BlockPos, CompoundTag> entry :
 					original.getBlockEntityNbts().entrySet()) {
@@ -2612,6 +2686,18 @@ public final class SeedgenGenerationService {
 			ownedSections[index] = true;
 		}
 
+		private BlockEntity copyBlockEntity(BlockEntity source, BlockState state) {
+			BlockPos position = source.getBlockPos();
+			BlockEntity copy =
+					BlockEntity.loadStatic(
+							position, state, source.saveWithFullMetadata(registries), registries);
+			if (copy == null) {
+				throw new IllegalStateException(
+						"Cannot copy block entity at " + position + " for feature transaction");
+			}
+			return copy;
+		}
+
 		private void commit() {
 			boolean sectionDirty = false;
 			for (boolean owned : ownedSections) {
@@ -2619,6 +2705,19 @@ public final class SeedgenGenerationService {
 			}
 			if (!sectionDirty && !metadataDirty) {
 				return;
+			}
+			List<BlockEntity> committedBlockEntities = new ArrayList<>(getBlockEntities().size());
+			for (BlockEntity blockEntity : getBlockEntities().values()) {
+				BlockPos position = blockEntity.getBlockPos();
+				BlockState state =
+						isInsideBuildHeight(position)
+										&& ownedSections[getSectionIndex(position.getY())]
+								? getBlockState(position)
+								: original.getBlockState(position);
+				committedBlockEntities.add(
+						blockEntity.getBlockState() == state
+								? blockEntity
+								: copyBlockEntity(blockEntity, state));
 			}
 			LevelChunkSection[] sourceSections = super.getSections();
 			LevelChunkSection[] targetSections = original.getSections();
@@ -2634,9 +2733,7 @@ public final class SeedgenGenerationService {
 			for (BlockPos position : new ArrayList<>(original.getBlockEntitiesPos())) {
 				original.removeBlockEntity(position);
 			}
-			for (Map.Entry<BlockPos, BlockEntity> entry : getBlockEntities().entrySet()) {
-				BlockEntity blockEntity = entry.getValue();
-				blockEntity.setBlockState(original.getBlockState(entry.getKey()));
+			for (BlockEntity blockEntity : committedBlockEntities) {
 				original.setBlockEntity(blockEntity);
 			}
 			for (Map.Entry<BlockPos, CompoundTag> entry : getBlockEntityNbts().entrySet()) {
@@ -2815,11 +2912,10 @@ public final class SeedgenGenerationService {
 				case "setBlock" -> setBlock(args);
 				case "removeBlock", "destroyBlock" -> setAir((BlockPos) args[0]);
 				case "isStateAtPosition" ->
-						((java.util.function.Predicate<BlockState>) args[1])
-								.test(getBlockState((BlockPos) args[0]));
+						testStatePredicate(args[1], getBlockState((BlockPos) args[0]));
 				case "isFluidAtPosition" ->
-						((java.util.function.Predicate<Object>) args[1])
-								.test(getBlockState((BlockPos) args[0]).getFluidState());
+						testStatePredicate(
+								args[1], getBlockState((BlockPos) args[0]).getFluidState());
 				case "getUncachedNoiseBiome" -> noiseBiome(args);
 				case "getBiomeManager" ->
 						new BiomeManager(proxy(), BiomeManager.obfuscateSeed(context.seed));
@@ -2855,6 +2951,12 @@ public final class SeedgenGenerationService {
 						null;
 				default -> invokeDefaultOrReturnZero(ignoredProxy, method, args);
 			};
+		}
+
+		private static <T> boolean testStatePredicate(Object argument, T state) {
+			@SuppressWarnings("unchecked")
+			Predicate<T> predicate = (Predicate<T>) argument;
+			return predicate.test(state);
 		}
 
 		private Object getHeight(Method method, Object[] args) {

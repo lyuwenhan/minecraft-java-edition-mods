@@ -13,24 +13,30 @@ Supported mods: [Voxy](https://modrinth.com/mod/voxy), [Xaero's World Map](https
 
 ## Commands
 
-|Command|Description|
-|---|---|
-|`/seedgen on`|Enable Seedgen.|
-|`/seedgen off`|Disable Seedgen and stop the active session.|
-|`/seedgen toggle`|Toggle Seedgen.|
-|`/seedgen status`|Show the world, seed, radius, progress, thread usage, and result counters.|
-|`/seedgen radius`|Show the configured radius in vanilla chunks.|
-|`/seedgen radius <radius>`|Set the radius. Default: `64`; minimum: `1`.|
-|`/seedgen threads`|Show the worker-thread count.|
-|`/seedgen threads <threads>`|Set worker threads from `1` to `256`. Default: `32`.|
-|`/seedgen progress`|Show whether the progress boss bar is enabled.|
-|`/seedgen progress on\|off\|toggle`|Control the progress boss bar. It is disabled by default.|
-|`/seedgen generateforfreecam`|Show whether Freecam target generation is enabled.|
-|`/seedgen generateforfreecam on\|off\|toggle`|Control whether to generate around the current camera. Disabled by default.|
-|`/seedgen generateforworldmapcenter`|Show whether world-map-center target generation is enabled.|
-|`/seedgen generateforworldmapcenter on\|off\|toggle`|Use the center of an open Xaero or JourneyMap full-screen map as a generation target. Disabled by default.|
-|`/seedgen seed`|Show the effective seed for the current world.|
-|`/seedgen seed <seed>`|Set the multiplayer seed. Hidden when the integrated server provides it.|
+Omit an optional argument to read the current value.
+
+| Command | Description |
+| --- | --- |
+| `/seedgen status` | Show generation status for the current world. |
+| `/seedgen enable [true\|false\|toggle]` | Enable or disable generation for this server or singleplayer save. |
+| `/seedgen isolation [true\|false\|toggle]` | Control seed isolation on this multiplayer server. |
+| `/seedgen allowmismatchedseed [true\|false\|toggle]` | Globally allow generation with a seed that mismatches the server hash. Defaults to off. |
+| `/seedgen seed [seed]` | View the current seed or set it in multiplayer. Supports numeric and text seeds. |
+| `/seedgen seed unset` | Clear the stored server seed and, with isolation enabled, the current hash's seed. Preserves other generation options and other hash entries. |
+| `/seedgen world info` | Show the current world generation settings. |
+| `/seedgen world type [type]` | View or set the multiplayer world preset. Omit the argument or press Tab after a space to see the supported types. |
+| `/seedgen world structures [true\|false\|toggle]` | View or control structure generation. |
+| `/seedgen world generator` | Show the current generator settings JSON. |
+| `/seedgen world generator set <json>` | Store a JSON object as a compact string. |
+| `/seedgen world generator reset` | Restore the generator settings to `{}`. |
+| `/seedgen world reset` | Reset all generation settings and clear the seed. |
+| `/seedgen radius [value]` | Control the radius in chunks. Defaults to `64`, with a minimum of `1`. |
+| `/seedgen threads [value]` | Set the worker count between `1` and `256`. Defaults to `32`. |
+| `/seedgen progress [true\|false\|toggle]` | Control the progress boss bar. Defaults to off. |
+| `/seedgen generateforfreecam [true\|false\|toggle]` | Generate around the current camera. Defaults to off. |
+| `/seedgen generateforworldmapcenter [true\|false\|toggle]` | Generate around the center of the open Xaero or JourneyMap full-screen map. Defaults to off. |
+
+The global `allowMismatchedSeed` option defaults to `false`. A mismatch blocks generation and shows a red error with instructions. When the option is enabled, a yellow warning recommends changing the seed and generation can continue. Seed isolation still requires a configured seed for the current hash.
 
 ## Supported Versions
 

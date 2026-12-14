@@ -123,7 +123,7 @@ public final class SeedgenWorldgenRules {
 						Holder.direct(materialRule),
 						settings.spawnTarget(),
 						settings.seaLevel(),
-						settings.disableMobGeneration(),
+						true,
 						Optional.empty(),
 						settings.useLegacyRandomSource(),
 						settings.debugFunctions());

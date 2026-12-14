@@ -20,8 +20,16 @@ public final class XaeroWorldMapGeneratedChunkReceiver implements GeneratedChunk
 
 	@Override
 	public Object destinationKey() {
-		return XaeroWorldMapGeneratedChunkReceiver.class;
+		MapProcessor processor = currentProcessor();
+		return processor == null
+				? null
+				: new DestinationKey(
+						processor.getCurrentWorldId(), processor.getCurrentDimId(),
+						processor.getCurrentMWId(), processor.getCurrentCaveLayer());
 	}
+
+	private record DestinationKey(
+			String worldId, String dimensionId, String multiworldId, int caveLayer) {}
 
 	@Override
 	public boolean isLive() {
