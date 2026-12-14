@@ -83,36 +83,44 @@ public final class SeedgenMod implements ClientModInitializer {
 		if (settings != null && isSeedMismatch(configuredSeed(settings), hash)) {
 			client.gui
 					.chatListener()
-					.handleSystemMessage(seedMismatchMessage(settings.seed()), false);
+					.handleSystemMessage(
+							seedMismatchMessage(settings.seed(), server.seedIsolation), false);
 		}
 	}
 
-	private static Component seedMismatchMessage(String seed) {
-		String seedCommand = "/seedgen seed";
-		Component setSeed =
-				Component.literal(seedCommand + " <seed>")
-						.withStyle(
-								style ->
-										style.withUnderlined(true)
-												.withClickEvent(
-														new ClickEvent.SuggestCommand(
-																seedCommand + " ")));
-		if (config.allowMismatchedSeed) {
-			return Component.translatable("chat.seedgen.seed_mismatch", seed, setSeed)
-					.withStyle(ChatFormatting.YELLOW);
-		}
-		String allowCommand = "/seedgen allowmismatchedseed true";
-		Component allowMismatch =
-				Component.literal(allowCommand)
-						.withStyle(
-								style ->
-										style.withUnderlined(true)
-												.withClickEvent(
-														new ClickEvent.SuggestCommand(
-																allowCommand)));
+	private static Component seedMismatchMessage(String seed, boolean seedIsolation) {
+		boolean allowed = config.allowMismatchedSeed;
+		Component severity =
+				Component.translatable(allowed ? "chat.seedgen.warning" : "chat.seedgen.error");
+		Component setSeed = commandLink("chat.seedgen.action.set_seed", "/seedgen seed ");
+		Component nextStep =
+				allowed
+						? Component.translatable("chat.seedgen.seed_mismatch_allowed", setSeed)
+						: Component.translatable(
+								"chat.seedgen.seed_mismatch_blocked",
+								commandLink(
+										"chat.seedgen.action.allow_mismatch",
+										"/seedgen allowmismatchedseed true"),
+								setSeed);
+		Component isolationHint =
+				seedIsolation
+						? Component.empty()
+						: Component.translatable(
+								"chat.seedgen.seed_mismatch_isolation_hint",
+								commandLink(
+										"chat.seedgen.action.enable_isolation",
+										"/seedgen isolation true"));
 		return Component.translatable(
-						"chat.seedgen.seed_mismatch_blocked", seed, allowMismatch, setSeed)
-				.withStyle(ChatFormatting.RED);
+						"chat.seedgen.seed_mismatch", severity, seed, nextStep, isolationHint)
+				.withStyle(allowed ? ChatFormatting.YELLOW : ChatFormatting.RED);
+	}
+
+	private static Component commandLink(String key, String command) {
+		return Component.translatable(key)
+				.withStyle(
+						style ->
+								style.withUnderlined(true)
+										.withClickEvent(new ClickEvent.SuggestCommand(command)));
 	}
 
 	private static boolean isSeedMismatch(OptionalLong seed, long hash) {
@@ -426,7 +434,7 @@ public final class SeedgenMod implements ClientModInitializer {
 				&& field.equals("seed")
 				&& current.hash != null
 				&& isSeedMismatch(configuredSeed(settings), current.hash)) {
-			Component message = seedMismatchMessage(settings.seed());
+			Component message = seedMismatchMessage(settings.seed(), server.seedIsolation);
 			if (config.allowMismatchedSeed) {
 				source.sendFeedback(message);
 			} else {
