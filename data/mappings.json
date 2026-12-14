@@ -215,7 +215,7 @@
 			"displayName": "Seedgen",
 			"description": "Locally generates vanilla terrain from a known world seed without requiring the server to generate it.",
 			"versions": {
-				"26.3": "1.2.12"
+				"26.3": "1.2.13"
 			}
 		},
 		"server-manager": {
@@ -898,6 +898,10 @@
 		"3d89661fd21ecb780dab2876973b473d54981043": {
 			"id": "seedgen",
 			"version": "1.2.12"
+		},
+		"36ff356712ab8db13084e7b04be3c8dcdd554a00": {
+			"id": "seedgen",
+			"version": "1.2.13"
 		},
 		"adb1af2503ce759566bf071e103f7cad9ca91aba": {
 			"id": "server-manager",
